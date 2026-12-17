@@ -172,4 +172,26 @@ public class ReturnRepository(Database db)
         cmd.Parameters.AddWithValue("$at", DateTime.UtcNow.ToString("o"));
         cmd.ExecuteNonQuery();
     }
+
+    public (string MinDate, string MaxDate) GetDateRange()
+    {
+        using var conn = db.Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT MIN(CreatedAt), MAX(CreatedAt) FROM Returns";
+        using var r = cmd.ExecuteReader();
+        r.Read();
+        return (r.GetString(0)[..10], r.GetString(1)[..10]);   // "yyyy-MM-dd"
+    }
+
+    public List<Product> ListProducts()
+    {
+        using var conn = db.Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT Sku, Name, Category, Price FROM Products ORDER BY Sku";
+        var list = new List<Product>();
+        using var r = cmd.ExecuteReader();
+        while (r.Read())
+            list.Add(new Product(r.GetString(0), r.GetString(1), r.GetString(2), (decimal)r.GetDouble(3)));
+        return list;
+    }
 }

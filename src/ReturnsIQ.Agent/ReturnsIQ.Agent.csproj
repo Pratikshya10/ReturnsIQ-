@@ -5,10 +5,12 @@
     <ProjectReference Include="..\ReturnsIQ.Analysis\ReturnsIQ.Analysis.csproj" />
     <ProjectReference Include="..\ReturnsIQ.Security\ReturnsIQ.Security.csproj" />
 	<ProjectReference Include="..\ReturnsIQ.Data\ReturnsIQ.Data.csproj" />
+	<ProjectReference Include="..\ReturnsIQ.McpServer\ReturnsIQ.McpServer.csproj" />
   </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Extensions.Hosting" Version="11.0.1" />
+    <PackageReference Include="ModelContextProtocol" Version="2.4.1" />
   </ItemGroup>
 
   <PropertyGroup>
