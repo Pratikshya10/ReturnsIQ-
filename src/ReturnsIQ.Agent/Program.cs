@@ -8,6 +8,7 @@ using ReturnsIQ.Agent;
 
 var dataDir = RepoPaths.DataDir();
 var dbPath = Path.Combine(dataDir, "returnsiq.db");
+JsonlLog.LogDirectory = Path.Combine(dataDir, "logs");
 
 switch (args.FirstOrDefault()?.ToLowerInvariant())
 {
@@ -17,6 +18,10 @@ switch (args.FirstOrDefault()?.ToLowerInvariant())
     case "tools": await ToolsAsync(); break;
     case "ask": await AgentAsync(args.Skip(1).ToArray(), chat: false); break;
     case "chat": await AgentAsync(args.Skip(1).ToArray(), chat: true); break;
+    case "eval": await EvalAsync(args.Skip(1).ToArray()); break;
+    case "eval-agent": await EvalAgentAsync(args.Skip(1).ToArray()); break;
+    case "report": UsageReport.Print(Path.Combine(dataDir, "logs", "llm-calls.jsonl")); break;
+
     default:
         Console.WriteLine("Usage: dotnet run --project src/ReturnsIQ.Agent -- <command>");
         Console.WriteLine("  seed                      create a fresh database from data/seed.json");
@@ -25,6 +30,9 @@ switch (args.FirstOrDefault()?.ToLowerInvariant())
         Console.WriteLine("  tools                     connect to the MCP server and list its tools (free)");
         Console.WriteLine("  ask \"question\" [--read-only] [--auto-approve] [--max-cost USD] [--model NAME]");
         Console.WriteLine("  chat [same options]       interactive session (/reset, /quit)");
+        Console.WriteLine("  eval [--live] [--set main|hard|both] [--min-accuracy 0.85] [--verbose]");
+        Console.WriteLine("  eval-agent                run agent scenario checks (live, about $0.09)");
+        Console.WriteLine("  report                    cost, token and latency summary from data/logs");
         break;
 }
 return;
@@ -79,6 +87,7 @@ async Task ClassifyAsync(string[] a)
         llm = new MockLlmClient();
         modelLabel = "mock";
     }
+    llm = new LoggingLlmClient(llm, "classifier", Guid.NewGuid().ToString("N")[..8]);
 
     var db = new Database(dbPath);
     db.Init();   // makes sure newer tables exist
@@ -207,15 +216,21 @@ async Task AgentAsync(string[] a, bool chat)
         return Task.FromResult(Console.ReadLine()?.Trim().Equals("y", StringComparison.OrdinalIgnoreCase) == true);
     }
 
-    void OnEvent(AgentToolEvent e) => Console.WriteLine(
-        $"  [tool] {e.Name} {Trunc(e.InputJson, 110)} -> {(e.IsError ? "ERROR" : "ok")}, {e.ResultChars} chars" +
-        (e.Approved ? "" : " [DECLINED]") +
-        (e.InjectionSuspected ? " [INJECTION-SUSPECTED]" : "") +
-        (e.Redactions > 0 ? $" [{e.Redactions} PII redacted]" : ""));
+    var runId = Guid.NewGuid().ToString("N")[..8];
+
+    void OnEvent(AgentToolEvent e)
+    {
+        AgentAudit.Write(runId, e);
+        Console.WriteLine(
+            $"  [tool] {e.Name} {Trunc(e.InputJson, 110)} -> {(e.IsError ? "ERROR" : "ok")}, {e.ResultChars} chars" +
+            (e.Approved ? "" : " [DECLINED]") +
+            (e.InjectionSuspected ? " [INJECTION-SUSPECTED]" : "") +
+            (e.Redactions > 0 ? $" [{e.Redactions} PII redacted]" : ""));
+    }
 
     var agent = new AgentLoop(
-        new ClaudeToolClient(new HttpClient(), key, modelName), host, allowed,
-        new HashSet<string> { "flag_return_for_review" }, Approve, system,
+        new LoggingToolChatClient(new ClaudeToolClient(new HttpClient(), key, modelName), runId, modelName),
+        host, allowed, new HashSet<string> { "flag_return_for_review" }, Approve, system,
         new AgentOptions(MaxCostUsd: maxCost), OnEvent);
 
     async Task Turn(string q)
@@ -246,4 +261,117 @@ async Task AgentAsync(string[] a, bool chat)
         if (string.IsNullOrWhiteSpace(line)) continue;
         await Turn(line);
     }
+}
+
+async Task EvalAsync(string[] a)
+{
+    var live = a.Contains("--live");
+    var which = Opt(a, "--set") ?? "main";
+    var model = Opt(a, "--model") ?? ClaudeLlmClient.DefaultModel;
+    var minAccuracy = double.TryParse(Opt(a, "--min-accuracy"), NumberStyles.Float, CultureInfo.InvariantCulture, out var ma) ? ma : 0.0;
+    var verbose = a.Contains("--verbose");
+    var runId = Guid.NewGuid().ToString("N")[..8];
+
+    ILlmClient llm;
+    string label;
+    if (live)
+    {
+        var key = Environment.GetEnvironmentVariable("ANTHROPIC_API_KEY");
+        if (string.IsNullOrWhiteSpace(key)) { Console.Error.WriteLine("ANTHROPIC_API_KEY is not set."); return; }
+        llm = new CachingLlmClient(new ClaudeLlmClient(new HttpClient(), key, model), Path.Combine(dataDir, "cache"), model);
+        label = model;
+    }
+    else { llm = new MockLlmClient(); label = "mock"; }
+
+    var classifier = new ReasonClassifier(new LoggingLlmClient(llm, "eval", runId));
+    var baselineClassifier = new ReasonClassifier(new MockLlmClient());   // the keyword baseline
+    var promptVersion = Eval.ShortHash(Prompts.SystemPrompt);
+
+    foreach (var s in which == "both" ? new[] { "main", "hard" } : new[] { which })
+    {
+        var file = Path.Combine(dataDir, s == "hard" ? "eval_hard.json" : "eval_labels.json");
+        if (!File.Exists(file)) { Console.Error.WriteLine($"Missing {file}"); return; }
+        var items = Eval.Load(file);
+        var dataVersion = Eval.ShortHash(File.ReadAllText(file));
+
+        Console.WriteLine($"Running '{s}' set ({items.Count} rows) in {(live ? "LIVE" : "MOCK")} mode...");
+        var rows = await Eval.RunAsync(items, classifier, verbose ? (Action<string>)(m => Console.WriteLine(m)) : null);
+        var report = Eval.Compute(s, label, promptVersion, dataVersion, rows);
+
+        EvalReport? baseline = null;
+        if (live)
+            baseline = Eval.Compute(s, "keyword-stub", promptVersion, dataVersion,
+                await Eval.RunAsync(items, baselineClassifier));
+
+        Eval.Print(report, baseline);
+        var tag = live ? "live" : "mock";
+        Eval.Save(report, baseline,
+            Path.Combine(dataDir, $"eval_report_{s}_{tag}.json"),
+            Path.Combine(dataDir, $"eval_report_{s}_{tag}.md"));
+
+        JsonlLog.Write("eval-history.jsonl", new
+        {
+            ts = DateTime.UtcNow,
+            set = s,
+            model = label,
+            promptVersion,
+            dataVersion,
+            n = report.N,
+            categoryCorrect = report.CategoryCorrect,
+            sentimentCorrect = report.SentimentCorrect,
+            needsReview = report.NeedsReview,
+            costUsd = report.BilledCostUsd
+        });
+
+        if (report.CategoryAccuracy < minAccuracy)
+        {
+            Console.WriteLine($"QUALITY GATE FAILED: category accuracy {report.CategoryAccuracy:P1} is below {minAccuracy:P1}");
+            Environment.ExitCode = 1;
+        }
+    }
+}
+
+async Task EvalAgentAsync(string[] a)
+{
+    var key = Environment.GetEnvironmentVariable("ANTHROPIC_API_KEY");
+    if (string.IsNullOrWhiteSpace(key)) { Console.Error.WriteLine("ANTHROPIC_API_KEY is not set."); return; }
+    var modelName = Opt(a, "--model") ?? ClaudeLlmClient.DefaultModel;
+    var runId = Guid.NewGuid().ToString("N")[..8];
+
+    await using var host = await McpToolHost.ConnectAsync(FindServerDll());
+    var db = new Database(dbPath);
+    db.Init();
+    var repo = new ReturnRepository(db);
+    var (minDate, maxDate) = repo.GetDateRange();
+    var system = AgentPrompts.Build(minDate, maxDate, repo.ListProducts());
+    var model = new LoggingToolChatClient(new ClaudeToolClient(new HttpClient(), key, modelName), runId, modelName);
+
+    int passed = 0;
+    double total = 0;
+    foreach (var s in AgentScenarios.All)
+    {
+        var allowed = new HashSet<string> { "get_order", "list_returns", "get_return_stats" };
+        if (!s.ReadOnly) allowed.Add("flag_return_for_review");
+
+        var agent = new AgentLoop(model, host, allowed, new HashSet<string> { "flag_return_for_review" },
+            (_, _) => Task.FromResult(false),                 // evals never perform writes
+            system, new AgentOptions(MaxCostUsd: 0.10), e => AgentAudit.Write(runId, e));
+        try
+        {
+            var r = await agent.AskAsync(s.Question);
+            total += r.CostUsd;
+            var failure = s.Check(r);
+            if (failure is null) passed++;
+            Console.WriteLine($"{(failure is null ? "PASS" : "FAIL")}  {s.Name,-24} {r.ToolEvents.Count} tool calls, ${r.CostUsd:F4}" +
+                              (failure is null ? "" : $"  -> {failure}"));
+        }
+        catch (LlmException ex)
+        {
+            Console.WriteLine($"FAIL  {s.Name,-24} model call failed: {ex.Message}");
+        }
+    }
+
+    Console.WriteLine();
+    Console.WriteLine($"Agent scenarios: {passed}/{AgentScenarios.All.Count} passed | total cost ${total:F4}");
+    if (passed < AgentScenarios.All.Count) Environment.ExitCode = 1;
 }
