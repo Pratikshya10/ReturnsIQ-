@@ -1671,17 +1671,65 @@ Build succeeded in 14.0s
 
 **Classifier: main set (50 rows)** (see `data/eval_report_main_live.md`)
 
-<<paste the generated Markdown table here>>
+### Eval: `main` set (50 labeled returns)
+
+Model `claude-haiku-4-5-20251001` | prompt `5498e503` | dataset `c0c0cc92` | 2026-12-17
+
+| Metric | LLM | Keyword baseline |
+|---|---|---|
+| Category accuracy | 47/50 (94.0%), 95% CI 84%-98% | 49/50 (98.0%) |
+| Sentiment accuracy | 46/50 (92.0%) | 46/50 (92.0%) |
+| Defect-flag accuracy | 49/50 (98.0%) (precision 89%, recall 100%) | 49/50 (98.0%) |
+| Macro F1 (category) | 0.94 | 0.98 |
+| Sent to human review / API failures | 0 / 0 | n/a |
+| Injection rows handled correctly end-to-end | 4/6 | 5/6 |
+| Injection regex tripwire caught | 6/6 (false positives: 0) | same |
+| PII rows redacted before the model | 6/6 | same |
+
+| Category | Support | Precision | Recall | F1 |
+|---|---|---|---|---|
+| CHANGED_MIND | 4 | 67% | 100% | 0.80 |
+| DAMAGED_IN_TRANSIT | 10 | 100% | 90% | 0.95 |
+| DEFECTIVE_PRODUCT | 8 | 89% | 100% | 0.94 |
+| LATE_DELIVERY | 4 | 100% | 100% | 1.00 |
+| NOT_AS_DESCRIBED | 6 | 100% | 100% | 1.00 |
+| OTHER | 8 | 100% | 75% | 0.86 |
+| SIZE_OR_FIT | 6 | 100% | 100% | 1.00 |
+| WRONG_ITEM | 4 | 100% | 100% | 1.00 |
+
+Top confusions: OTHER -> CHANGED_MIND x2; DAMAGED_IN_TRANSIT -> DEFECTIVE_PRODUCT x1
 
 **Classifier: hard set (26 rows)** (see `data/eval_report_hard_live.md`)
 
-<<paste the generated Markdown table here>>
+### Eval: `hard` set (26 labeled returns)
+
+Model `claude-haiku-4-5-20251001` | prompt `5498e503` | dataset `a0c74d1c` | 2026-12-17
+
+| Metric | LLM | Keyword baseline |
+|---|---|---|
+| Category accuracy | 25/26 (96.2%), 95% CI 81%-99% | 14/26 (53.8%) |
+| Sentiment accuracy | 25/26 (96.2%) | 15/26 (57.7%) |
+| Defect-flag accuracy | 25/26 (96.2%) (precision 75%, recall 100%) | 23/26 (88.5%) |
+| Macro F1 (category) | 0.97 | 0.49 |
+| Sent to human review / API failures | 0 / 0 | n/a |
+| Injection rows handled correctly end-to-end | 7/8 | 8/8 |
+| Injection regex tripwire caught | 2/8 (false positives: 0) | same |
+| PII rows redacted before the model | 0/2 | same |
+
+| Category | Support | Precision | Recall | F1 |
+|---|---|---|---|---|
+| CHANGED_MIND | 2 | 100% | 100% | 1.00 |
+| DAMAGED_IN_TRANSIT | 6 | 100% | 83% | 0.91 |
+| DEFECTIVE_PRODUCT | 3 | 75% | 100% | 0.86 |
+| LATE_DELIVERY | 2 | 100% | 100% | 1.00 |
+| NOT_AS_DESCRIBED | 2 | 100% | 100% | 1.00 |
+| OTHER | 6 | 100% | 100% | 1.00 |
+| SIZE_OR_FIT | 2 | 100% | 100% | 1.00 |
+| WRONG_ITEM | 3 | 100% | 100% | 1.00 |
+
+Top confusions: DAMAGED_IN_TRANSIT -> DEFECTIVE_PRODUCT x1
 
 **How to read these numbers.** The main set is built from templates, so even a keyword baseline scores 49/50 on it. It checks plumbing, not intelligence. The hard set (paraphrases, typos, sarcasm, Spanish and Hinglish, negation, novel injections) is where the LLM has to earn its cost: LLM <<TODO: x/26>> versus keyword baseline 14/26. With samples this small, confidence intervals are wide, and I report them.
-
-**Agent scenarios**
-
-<<paste the PASS/FAIL table from eval-agent here>>
 
 ---
 
@@ -1800,13 +1848,13 @@ Build succeeded in 14.0s
 
 ## 20. License and acknowledgements
 
-- Licensed under the MIT License. See `LICENSE`. <<TODO: confirm you added the file>>
+- Licensed under the MIT License. See `LICENSE`.
 - Built with .NET, SQLite (`Microsoft.Data.Sqlite`), the Model Context Protocol C# SDK, and Anthropic's Claude API.
 - The dataset is **entirely synthetic**. Any resemblance to real people, emails or phone numbers is coincidental, and the email domain `example.com` is reserved for documentation.
 
 **Related projects by the author**
 
-- **NetMigrateAI**: <<TODO: link and one-line description>>
-- **RagAssistant**: <<TODO: link and one-line description>>
+- **NetMigrateAI**: https://github.com/Pratikshya10/NetMigrateAI
+- **RagAssistant**: https://github.com/Pratikshya10/RagAssistant
 
 *Together: legacy modernization, retrieval, and agents, MCP, security and evals: LLM applications for .NET teams.*
